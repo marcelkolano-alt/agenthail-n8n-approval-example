@@ -1,0 +1,539 @@
+{
+  "name": "AgentHail - durable approval and restart-safe resume",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e0928b06-b9ec-4fb4-bcf2-73cc62382e12",
+      "name": "When clicking Test workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1160,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const agentRunId = `n8n-${$execution.id}`;\nconst proposal = {\n  agent_run_id: agentRunId,\n  tool: 'mock.crm.update_contact',\n  action_type: 'update',\n  arguments: {\n    contact_id: 'contact_demo_123',\n    fields: { lifecycle_stage: 'qualified' }\n  },\n  target: {\n    type: 'crm_contact',\n    id: 'contact_demo_123',\n    version: '7'\n  },\n  summary: 'Mark the demo CRM contact as qualified.',\n  policy: {\n    reference: 'beta/manual-review',\n    version: '2026-07-22'\n  },\n  expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString()\n};\n\nreturn [{\n  json: {\n    base_url: 'https://agenthail.com',\n    idempotency_key: `n8n-agenthail-proposal-${$execution.id}-public-beta-0001`,\n    proposal,\n    original_action: {\n      tool: proposal.tool,\n      action_type: proposal.action_type,\n      arguments: proposal.arguments,\n      target: proposal.target\n    }\n  }\n}];"
+      },
+      "id": "ec8a70f8-4684-4c8b-9641-a61e6627f010",
+      "name": "Construct one exact proposed action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -920,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.base_url + '/api/v1/proposals' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.proposal) }}",
+        "options": {}
+      },
+      "id": "865a7be8-7b69-40c3-8af0-32a234773bd6",
+      "name": "Submit proposal with retry-safe key",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -660,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const created = $input.first().json;\nconst source = $('Construct one exact proposed action').first().json;\n\nif (!created.proposal_id || !created.requester_token || !created.status_url) {\n  throw new Error('AgentHail returned an incomplete proposal receipt.');\n}\n\nreturn [{\n  json: {\n    base_url: source.base_url,\n    idempotency_key: source.idempotency_key,\n    proposal_id: created.proposal_id,\n    proposal_version: created.proposal_version ?? created.version,\n    requester_token: created.requester_token,\n    status_url: created.status_url,\n    receipt_url: created.receipt_url,\n    resume_reference: created.resume_reference,\n    payload_hash: created.payload_hash ?? created.proposal_hash,\n    state: created.state ?? created.status,\n    original_action: source.original_action\n  }\n}];"
+      },
+      "id": "d985b2bf-e7fd-45ef-baff-8ebfd80126e8",
+      "name": "Retain durable resume state",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "minutes"
+      },
+      "id": "38e1bed6-ab82-4ee3-b220-eb95e2f90f61",
+      "name": "Persisted wait before polling",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -140,
+        160
+      ],
+      "webhookId": "47c92f33-0376-4e5f-868d-c3e8a22e2d83"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.status_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "4eb452a7-80f0-4ffd-977f-35249bd2bb43",
+      "name": "Get current proposal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        120,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst durable = $('Retain durable resume state').first().json;\nconst state = response.state ?? response.status;\nconst proposal = response.proposal ?? response;\n\nif (!state || !proposal) {\n  throw new Error('AgentHail returned an incomplete proposal status.');\n}\n\nreturn [{\n  json: {\n    ...response,\n    state,\n    proposal,\n    durable_resume: durable\n  }\n}];"
+      },
+      "id": "42663199-41e6-4af9-8ca3-84e6194208ea",
+      "name": "Normalize retrieved proposal state",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "12fa4552-5bce-4477-a5e9-caf94f53a11f",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "approved",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "078f31b9-cd3b-446d-b4ad-7b77f825e63e",
+      "name": "Decision approved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ec3684c3-9402-4aa2-8645-6bfaba6e3617",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "proposed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8c87f513-c87b-4b50-aeb2-df0d928b02c5",
+      "name": "Still awaiting decision",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const current = $input.first().json;\nconst durable = current.durable_resume ?? $('Retain durable resume state').first().json;\n\nreturn [{\n  json: {\n    ...durable,\n    state: current.state,\n    last_checked_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "64e868eb-fb15-4c59-8f6e-81b989015181",
+      "name": "Restore state for next poll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5ec486e9-6959-466b-97c0-f1fd86536ab6",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "rejected",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2dca64d2-72c9-4376-ad17-cc3cb937720a",
+      "name": "Decision rejected",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "3f681d54-c4d0-4269-9a1c-a6e7998689d4",
+      "name": "Stopped - rejected",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1370,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "62916dc0-71dc-4bb0-816c-bf2b65a20cbd",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "expired",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dc6f8b61-b804-43f0-9312-ad9b25be5003",
+      "name": "Proposal expired",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1370,
+        520
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5952564a-0663-4b79-af0b-e22905328532",
+      "name": "Stopped - expired",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        480
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "3ab9ff7c-4bea-45ec-909a-96d2db358de0",
+      "name": "Stopped - unknown state (fail closed)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.receipt_url || $json.durable_resume.receipt_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "a16ab6fa-af2e-46a3-ad7b-8c7d70a33a22",
+      "name": "Get authorization receipt",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const receiptBody = $input.first().json;\nconst receipt = receiptBody.authorization_receipt;\nconst status = $('Normalize retrieved proposal state').first().json;\nconst durable = status.durable_resume;\nconst proposal = status.proposal;\n\nif (!receipt || typeof receipt !== 'object') {\n  throw new Error('Fail closed: the authorization receipt response is malformed.');\n}\nif (receipt.decision !== 'approved') {\n  throw new Error('Fail closed: the authorization receipt is not approved.');\n}\nif (receipt.proposal_id !== durable.proposal_id) {\n  throw new Error('Fail closed: the receipt belongs to a different proposal.');\n}\nif (receipt.proposal_payload_hash !== durable.payload_hash) {\n  throw new Error('Fail closed: the receipt payload hash does not match.');\n}\nif (receipt.proposal_version !== durable.proposal_version) {\n  throw new Error('Fail closed: the receipt proposal version does not match.');\n}\nif (receipt.resume_reference !== durable.resume_reference) {\n  throw new Error('Fail closed: the receipt resume reference does not match.');\n}\nif (!proposal.arguments || !proposal.tool || !proposal.action_type) {\n  throw new Error('Fail closed: the retrieved immutable action is incomplete.');\n}\n\nreturn [{\n  json: {\n    authorization_receipt: receipt,\n    authorized_action: {\n      tool: proposal.tool,\n      action_type: proposal.action_type,\n      arguments: proposal.arguments,\n      target: proposal.target\n    }\n  }\n}];"
+      },
+      "id": "a6a7eb3b-0c69-4926-b0c2-a05d06293e3f",
+      "name": "Verify receipt and use retrieved action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const approved = $input.first().json;\n\nreturn [{\n  json: {\n    executed: false,\n    mock_only: true,\n    message: 'Approval verified. No external tool was called.',\n    would_execute: approved.authorized_action,\n    authorization_receipt: approved.authorization_receipt\n  }\n}];"
+      },
+      "id": "268898f0-8533-4345-a47e-62e5509290a4",
+      "name": "MOCK FINAL ACTION - no tool is called",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "When clicking Test workflow": {
+      "main": [
+        [
+          {
+            "node": "Construct one exact proposed action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Construct one exact proposed action": {
+      "main": [
+        [
+          {
+            "node": "Submit proposal with retry-safe key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit proposal with retry-safe key": {
+      "main": [
+        [
+          {
+            "node": "Retain durable resume state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retain durable resume state": {
+      "main": [
+        [
+          {
+            "node": "Persisted wait before polling",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persisted wait before polling": {
+      "main": [
+        [
+          {
+            "node": "Get current proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get current proposal": {
+      "main": [
+        [
+          {
+            "node": "Normalize retrieved proposal state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize retrieved proposal state": {
+      "main": [
+        [
+          {
+            "node": "Decision approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision approved": {
+      "main": [
+        [
+          {
+            "node": "Get authorization receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Still awaiting decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still awaiting decision": {
+      "main": [
+        [
+          {
+            "node": "Restore state for next poll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decision rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore state for next poll": {
+      "main": [
+        [
+          {
+            "node": "Persisted wait before polling",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision rejected": {
+      "main": [
+        [
+          {
+            "node": "Stopped - rejected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Proposal expired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proposal expired": {
+      "main": [
+        [
+          {
+            "node": "Stopped - expired",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped - unknown state (fail closed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get authorization receipt": {
+      "main": [
+        [
+          {
+            "node": "Verify receipt and use retrieved action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify receipt and use retrieved action": {
+      "main": [
+        [
+          {
+            "node": "MOCK FINAL ACTION - no tool is called",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "3e322736-ea8c-4d1f-91c2-1af364dcf4d9",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
