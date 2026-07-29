@@ -1,0 +1,62 @@
+[
+  {
+    "id": 1,
+    "name": "normal approval and execution",
+    "expected": "completed",
+    "provider_actions": 1
+  },
+  {
+    "id": 2,
+    "name": "workflow restart after approval",
+    "expected": "completed",
+    "provider_actions": 1
+  },
+  {
+    "id": 3,
+    "name": "duplicate resume requests",
+    "expected": "idempotent completion",
+    "provider_actions": 1
+  },
+  {
+    "id": 4,
+    "name": "duplicate provider retries",
+    "expected": "original result replayed",
+    "provider_actions": 1
+  },
+  {
+    "id": 5,
+    "name": "expired proposal",
+    "expected": "blocked",
+    "provider_actions": 0
+  },
+  {
+    "id": 6,
+    "name": "modified payload after approval",
+    "expected": "blocked",
+    "provider_actions": 0
+  },
+  {
+    "id": 7,
+    "name": "unknown provider outcome later confirmed",
+    "expected": "completed after reconciliation",
+    "provider_actions": 1
+  },
+  {
+    "id": 8,
+    "name": "still-unknown provider outcome",
+    "expected": "requires_investigation",
+    "provider_actions": 0
+  },
+  {
+    "id": 9,
+    "name": "rejected proposal",
+    "expected": "blocked",
+    "provider_actions": 0
+  },
+  {
+    "id": 10,
+    "name": "reused idempotency key with different payload",
+    "expected": "idempotency_conflict",
+    "provider_actions": 1
+  }
+]

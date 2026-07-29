@@ -43,13 +43,13 @@ Setup:
 3. Create one n8n **Header Auth** credential:
    - **Name:** `Authorization`
    - **Value:** `Bearer YOUR_AGENTHAIL_API_KEY`
-4. Select that credential on these HTTP Request nodes:
-   - `Submit proposal with retry-safe key`
-   - `Get current proposal`
-   - `Get authorization receipt`
-5. Run the workflow.
-6. Review the proposal in your AgentHail inbox and approve or reject it.
-7. The workflow polls until it receives a terminal decision.
+4. Select that credential on `Submit proposal with retry-safe key`.
+5. The polling and receipt nodes automatically send the proposal-specific
+   `X-AgentHail-Request-Token` returned at creation; do not attach the Bearer
+   credential to those two GET requests.
+6. Run the workflow.
+7. Review the proposal in your AgentHail inbox and approve or reject it.
+8. The workflow polls until it receives a terminal decision.
 
 The default polling interval is two minutes. You can shorten it while testing.
 
@@ -89,6 +89,12 @@ OAuth, connector reconciliation, or workflow orchestration.
 - `agenthail-durable-approval.json` — importable n8n workflow
 - `agenthail-n8n-demo.mp4` — 46-second demonstration
 - `workflow-preview.webp` — workflow overview
+
+For the advanced, entirely local outbound scenario, see
+[`examples/multi-agent-outbound/`](examples/multi-agent-outbound/README.md).
+It adds separate prepare/resume workflows, a loopback mock provider, Agent Log
+events, reconciliation, and ten automated stress tests without changing the
+AgentHail application.
 
 ## License
 

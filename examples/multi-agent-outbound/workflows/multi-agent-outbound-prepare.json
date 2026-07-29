@@ -1,0 +1,503 @@
+{
+  "name": "AgentHail - multi-agent outbound - 1 prepare",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Prepare, but do not execute\nThe research, qualification, writing, and policy agents are deterministic Code nodes so this example needs no paid AI service. All sample recipients use the reserved `.invalid` domain.",
+        "height": 420,
+        "width": 1000,
+        "color": 5
+      },
+      "id": "91e7e5ce-f9c8-45c7-96f6-4a57422740b1",
+      "name": "Preparation boundary",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1320,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Freeze and request authorization\n`Freeze Proposed Action` is the last node allowed to construct recipient, subject, body, provider, or identifiers. AgentHail returns an opaque payload hash and durable resume references.",
+        "height": 420,
+        "width": 840,
+        "color": 4
+      },
+      "id": "3f0d2417-cd66-4508-a2dd-ec4d31b3fdda",
+      "name": "Authorization boundary",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Durable waiting state\nThis workflow ends after proposal creation. It does **not** hold an n8n execution open. Save the returned `resume_envelope`, decide the proposal, then start workflow 2.",
+        "height": 420,
+        "width": 600,
+        "color": 3
+      },
+      "id": "37caf0af-8d68-40c7-bd13-4846eeae70f1",
+      "name": "Durable resume boundary",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "8576e73e-ab3a-46db-8480-f46c9046ed0b",
+      "name": "Run Sample Preparation",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1240,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agenthail-outbound-prepare",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "92c7df05-6afb-4ee3-8864-d0051aff71da",
+      "name": "Prepare Outbound Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1240,
+        260
+      ],
+      "webhookId": "3042e99d-2fa3-41bb-85f0-912c140cda17"
+    },
+    {
+      "parameters": {
+        "jsCode": "const suffix = String($execution.id).padStart(12, '0');\nreturn [{\n  json: {\n    prospect_id: 'prospect-demo-001',\n    name: 'Avery Example',\n    company: 'Example Research Labs',\n    email: 'avery@example.invalid',\n    research_summary: 'Example Research Labs publishes public material about reliable automation.',\n    qualification_reason: 'The fictional company matches the reliability campaign.',\n    campaign_id: 'campaign-demo-001',\n    agent_run_id: `agent-run-demo-${suffix}`,\n    step_id: 'outbound-send-001',\n    proposal_idempotency_key: `local-proposal-${suffix}-000000000000000001`,\n    provider_idempotency_key: `local-provider-${suffix}-000000000000000001`,\n    execution_idempotency_key: `local-execution-${suffix}-000000000000000001`,\n    proposal_ttl_minutes: 30\n  }\n}];"
+      },
+      "id": "19b4dbd3-6c59-40bd-a42b-1ee7cc6a2568",
+      "name": "Sample Prospect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1020,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parseHttpUrl = (raw, label) => {\n  if (typeof raw !== 'string' || /\\s/.test(raw)) throw new Error(label + ' must be an absolute HTTP(S) URL.');\n  const match = /^(https?):\\/\\/([^/?#]+)(?:[/?#]|$)/i.exec(raw);\n  if (!match || match[2].includes('@')) throw new Error(label + ' must be an absolute HTTP(S) URL without embedded credentials.');\n  const authority = match[2];\n  let hostname;\n  if (authority.startsWith('[')) {\n    const ipv6 = /^\\[([^\\]]+)\\](?::(\\d+))?$/.exec(authority);\n    if (!ipv6) throw new Error(label + ' has an invalid IPv6 authority.');\n    hostname = ipv6[1].toLowerCase();\n    if (ipv6[2] && Number(ipv6[2]) > 65535) throw new Error(label + ' has an invalid port.');\n  } else {\n    const parts = authority.split(':');\n    if (parts.length > 2 || !parts[0]) throw new Error(label + ' has an invalid authority.');\n    hostname = parts[0].toLowerCase();\n    if (parts[1] && (!/^\\d+$/.test(parts[1]) || Number(parts[1]) > 65535)) throw new Error(label + ' has an invalid port.');\n  }\n  return { protocol: match[1].toLowerCase() + ':', hostname };\n};\nconst source = $json.body ?? $json;\nconst configuredApi = parseHttpUrl($env.AGENTHAIL_BASE_URL, 'AGENTHAIL_BASE_URL');\nconst localHosts = ['localhost', '127.0.0.1', '::1', 'host.docker.internal'];\nconst isLocalApi = localHosts.includes(configuredApi.hostname);\nif (!isLocalApi && $env.ALLOW_LIVE_AGENTHAIL !== 'true') {\n  throw new Error('Safety stop: a non-local AgentHail URL requires ALLOW_LIVE_AGENTHAIL=true.');\n}\nif (!isLocalApi && configuredApi.protocol !== 'https:') {\n  throw new Error('Safety stop: a non-local AgentHail URL must use HTTPS.');\n}\nconst mutationKeys = ['proposal_idempotency_key', 'provider_idempotency_key', 'execution_idempotency_key'];\nif (!isLocalApi) {\n  for (const key of mutationKeys) {\n    if (typeof source[key] !== 'string' || source[key].length < 32 || source[key].length > 128 || source[key].startsWith('local-')) {\n      throw new Error(`Safety stop: live manual testing requires an explicit private 32-128 character ${key}.`);\n    }\n  }\n}\nconst required = ['prospect_id', 'name', 'company', 'email', 'campaign_id', 'agent_run_id', 'step_id'];\nfor (const field of required) {\n  if (typeof source[field] !== 'string' || !source[field]) {\n    throw new Error(`Preparation input requires non-empty ${field}.`);\n  }\n}\nconst localOnly = source.email.toLowerCase().endsWith('.invalid');\nif (!localOnly) throw new Error('Safety stop: only .invalid sample recipients are accepted.');\nconst suffix = String($execution.id).padStart(12, '0');\nconst defaultKey = (kind) => `local-${kind}-${suffix}-000000000000000001`;\nconst proposalTtlMinutes = Number(source.proposal_ttl_minutes ?? 30);\nif (!Number.isInteger(proposalTtlMinutes) || proposalTtlMinutes < 1 || proposalTtlMinutes > 1440) {\n  throw new Error('proposal_ttl_minutes must be an integer from 1 through 1440.');\n}\nreturn [{ json: {\n  ...source,\n  proposal_idempotency_key: source.proposal_idempotency_key ?? defaultKey('proposal'),\n  provider_idempotency_key: source.provider_idempotency_key ?? defaultKey('provider'),\n  execution_idempotency_key: source.execution_idempotency_key ?? defaultKey('execution'),\n  proposal_ttl_minutes: proposalTtlMinutes\n} }];"
+      },
+      "id": "4d719ae1-5e5b-42f4-a691-738e82ca9374",
+      "name": "Normalize Prospect Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -800,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nreturn [{ json: {\n  ...input,\n  research_summary: input.research_summary ?? `${input.company} is a fictional prospect used to demonstrate reliable outbound approval.`,\n  research_agent: { status: 'completed', source: 'deterministic sample data' }\n} }];"
+      },
+      "id": "95962664-06ca-45a7-aeb0-5b5c98101828",
+      "name": "Research Agent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -580,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst qualified = input.company.length > 2 && input.research_summary.length > 20;\nreturn [{ json: {\n  ...input,\n  qualified,\n  qualification_reason: input.qualification_reason ?? (qualified ? 'The fictional prospect matches the local demo campaign.' : 'Insufficient sample research.'),\n  qualification_agent: { status: 'completed' }\n} }];"
+      },
+      "id": "f76ca76a-956e-4eb1-850d-35715fbbe4b3",
+      "name": "Qualification Agent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -360,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b6071221-8af1-46cf-93bf-5c7ca63968d5",
+              "leftValue": "={{ $json.qualified }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3a729a76-c273-48e2-b206-54391c34fc27",
+      "name": "Qualification Passed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -140,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  state: 'stopped_not_qualified',\n  execution_attempted: false,\n  reason: $json.qualification_reason\n} }];"
+      },
+      "id": "b28f7e20-a200-446b-a977-0893ac96bb38",
+      "name": "Stop - Not Qualified",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nreturn [{ json: {\n  ...input,\n  subject: `Reliability notes for ${input.company}`,\n  message_body: `Hi ${input.name},\\n\\nThis is a safe local demonstration for ${input.company}. No real message is sent.\\n\\n— AgentHail n8n example`,\n  writing_agent: { status: 'completed', model_used: false }\n} }];"
+      },
+      "id": "e8da86d3-f343-4e83-84af-4ca6fe17e13e",
+      "name": "Draft Outbound Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst checks = {\n  mock_recipient_only: input.email.toLowerCase().endsWith('.invalid'),\n  subject_present: typeof input.subject === 'string' && input.subject.length > 0,\n  body_length_allowed: typeof input.message_body === 'string' && input.message_body.length <= 1000,\n  explicit_mock_disclosure: input.message_body.includes('No real message is sent.'),\n  no_attachments: !input.attachments\n};\nreturn [{ json: {\n  ...input,\n  policy_approved: Object.values(checks).every(Boolean),\n  policy_checks: checks,\n  policy_agent: { status: 'completed', policy_version: 'outbound-demo-v1' }\n} }];"
+      },
+      "id": "04598854-0b56-45cb-af9c-7225888516af",
+      "name": "Policy Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b2825d54-0091-4723-beb8-178820f82d62",
+              "leftValue": "={{ $json.policy_approved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ef5c18d6-9023-4bce-8f16-74a65113c555",
+      "name": "Policy Approved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        520,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  state: 'stopped_policy_blocked',\n  execution_attempted: false,\n  policy_checks: $json.policy_checks\n} }];"
+      },
+      "id": "9e0f8273-f274-4f2e-afac-df4b87acde8d",
+      "name": "Stop - Policy Blocked",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nfor (const key of ['proposal_idempotency_key', 'provider_idempotency_key', 'execution_idempotency_key']) {\n  if (typeof input[key] !== 'string' || input[key].length < 32 || input[key].length > 128) {\n    throw new Error(`${key} must contain 32-128 characters.`);\n  }\n}\nconst ttl = input.proposal_ttl_minutes;\nif (!Number.isFinite(ttl) || ttl <= 0 || ttl > 1440) throw new Error('proposal_ttl_minutes must be between 1 and 1440.');\nconst frozenAt = new Date().toISOString();\nconst frozenAction = {\n  provider: 'mock-outbound-provider',\n  action_type: 'send_message',\n  recipient: input.email,\n  subject: input.subject,\n  message_body: input.message_body,\n  prospect_id: input.prospect_id,\n  campaign_id: input.campaign_id,\n  agent_run_id: input.agent_run_id,\n  step_id: input.step_id,\n  idempotency_key: input.provider_idempotency_key,\n  execution_idempotency_key: input.execution_idempotency_key\n};\nconst proposal = {\n  agent_run_id: input.agent_run_id,\n  tool: 'mock.outbound.send',\n  action_type: 'send',\n  arguments: frozenAction,\n  target: { type: 'outbound_recipient', id: input.prospect_id, version: '1' },\n  summary: `Send the frozen mock outbound message to ${input.email}.`,\n  policy: { version: 'outbound-demo-v1', reference: 'example://multi-agent-outbound/mock-only' },\n  expires_at: new Date(Date.now() + ttl * 60 * 1000).toISOString()\n};\nreturn [{ json: {\n  proposal,\n  frozen_action: frozenAction,\n  proposal_idempotency_key: input.proposal_idempotency_key,\n  execution_idempotency_key: input.execution_idempotency_key,\n  staged_events: [{\n    event_type: 'outbound_prepared',\n    occurred_at: frozenAt,\n    agent_run_id: input.agent_run_id,\n    step_id: input.step_id,\n    attempt_number: 1,\n    idempotency_key: input.provider_idempotency_key\n  }]\n} }];"
+      },
+      "id": "e401b326-d4e2-4c88-a83f-c1f4db653586",
+      "name": "Freeze Proposed Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/proposals' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.proposal_idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.proposal) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "45c1575f-acf4-4c3c-bfb3-8f634effa38f",
+      "name": "Create AgentHail Proposal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const created = $input.first().json;\nconst source = $('Freeze Proposed Action').first().json;\nconst required = ['proposal_id', 'proposal_version', 'state', 'payload_hash', 'resume_reference', 'requester_token', 'status_url', 'receipt_url'];\nfor (const field of required) {\n  if (created[field] === undefined || created[field] === null || created[field] === '') {\n    throw new Error(`AgentHail create response is missing ${field}.`);\n  }\n}\nconst event = {\n  event_type: 'proposal_created',\n  occurred_at: new Date().toISOString(),\n  agent_run_id: source.proposal.agent_run_id,\n  step_id: source.frozen_action.step_id,\n  attempt_number: 1,\n  idempotency_key: source.frozen_action.idempotency_key\n};\nreturn [{ json: {\n  proposal_id: created.proposal_id,\n  proposal_version: created.proposal_version,\n  proposal_status: created.state,\n  payload_hash: created.payload_hash,\n  expiration_time: source.proposal.expires_at,\n  agent_run_id: source.proposal.agent_run_id,\n  resume_reference: created.resume_reference,\n  requester_token: created.requester_token,\n  status_url: created.status_url,\n  receipt_url: created.receipt_url,\n  frozen_action: source.frozen_action,\n  proposal_mutation_key: source.proposal_idempotency_key,\n  execution_mutation_key: source.execution_idempotency_key,\n  attempt_number: 1,\n  staged_events: [...source.staged_events, event]\n} }];"
+      },
+      "id": "a1874e2b-f63e-4e81-949f-53702121088e",
+      "name": "Retain Durable Resume State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const durable = $input.first().json;\nreturn [{ json: {\n  state: 'waiting_for_human_decision',\n  authorized: false,\n  execution_attempted: false,\n  message: 'Save resume_envelope, decide the proposal, then start the resume workflow. This n8n execution is complete.',\n  proposal_id: durable.proposal_id,\n  proposal_status: durable.proposal_status,\n  expiration_time: durable.expiration_time,\n  resume_envelope: durable\n} }];"
+      },
+      "id": "2244f1b3-4d46-416c-a97b-b08aac325db1",
+      "name": "Wait for Human Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Run Sample Preparation": {
+      "main": [
+        [
+          {
+            "node": "Sample Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Outbound Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize Prospect Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Prospect": {
+      "main": [
+        [
+          {
+            "node": "Normalize Prospect Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Prospect Input": {
+      "main": [
+        [
+          {
+            "node": "Research Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Agent": {
+      "main": [
+        [
+          {
+            "node": "Qualification Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualification Agent": {
+      "main": [
+        [
+          {
+            "node": "Qualification Passed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualification Passed": {
+      "main": [
+        [
+          {
+            "node": "Draft Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Not Qualified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Outbound Message": {
+      "main": [
+        [
+          {
+            "node": "Policy Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Policy Check": {
+      "main": [
+        [
+          {
+            "node": "Policy Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Policy Approved": {
+      "main": [
+        [
+          {
+            "node": "Freeze Proposed Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Policy Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Freeze Proposed Action": {
+      "main": [
+        [
+          {
+            "node": "Create AgentHail Proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create AgentHail Proposal": {
+      "main": [
+        [
+          {
+            "node": "Retain Durable Resume State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retain Durable Resume State": {
+      "main": [
+        [
+          {
+            "node": "Wait for Human Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c3fe81aa-1808-4d0c-84f0-0678c9c2a9ed",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

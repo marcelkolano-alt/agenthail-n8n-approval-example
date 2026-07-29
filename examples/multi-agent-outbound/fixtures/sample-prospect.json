@@ -1,0 +1,11 @@
+{
+  "prospect_id": "prospect-demo-001",
+  "name": "Avery Example",
+  "company": "Example Research Labs",
+  "email": "avery@example.invalid",
+  "research_summary": "Example Research Labs publishes public material about reliable automation.",
+  "qualification_reason": "The sample prospect matches the fictional reliability campaign.",
+  "campaign_id": "campaign-demo-001",
+  "agent_run_id": "agent-run-demo-001",
+  "step_id": "outbound-send-001"
+}

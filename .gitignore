@@ -1,0 +1,6 @@
+.env
+.local-state/
+.n8n-validation/
+resume-envelope.json
+node_modules/
+npm-debug.log*

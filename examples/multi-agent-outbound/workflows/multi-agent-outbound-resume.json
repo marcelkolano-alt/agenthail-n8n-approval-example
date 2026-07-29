@@ -1,0 +1,1751 @@
+{
+  "name": "AgentHail - multi-agent outbound - 2 resume and reconcile",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Resume from durable state\nThis is a new n8n execution. It accepts only the saved resume envelope; it never asks an agent to regenerate recipient, subject, body, or identifiers.",
+        "height": 500,
+        "width": 940,
+        "color": 5
+      },
+      "id": "f849c71e-4c4b-4aac-8a4d-e67a79c1e912",
+      "name": "Durable resume note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1520,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Authorization validation\nThe requester token is used only with the configured AgentHail origin. Status, receipt, version, hash, resume reference, expiry, and canonical action equality must all pass before execution creation.",
+        "height": 500,
+        "width": 1060,
+        "color": 4
+      },
+      "id": "367f3137-2d9c-48bd-ad8b-7cb424622f71",
+      "name": "Authorization validation note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        360,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Execution attempt\nThe AgentHail receipt proves authorization only. The mock-provider response or later status lookup is the evidence of execution. The provider POST has automatic retries disabled.",
+        "height": 500,
+        "width": 1140,
+        "color": 6
+      },
+      "id": "104e908c-b5fe-46a7-8426-571a2aa03d47",
+      "name": "Execution boundary note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Reconciliation, not blind retry\nAn unknown outcome always goes to a provider status lookup. Only `confirmed_not_sent` plus `allow_controlled_retry: true` can reach the one controlled retry. Still unknown stops for investigation.",
+        "height": 620,
+        "width": 1560,
+        "color": 3
+      },
+      "id": "ee986c6f-eb4b-46b5-a531-3f0efca78cba",
+      "name": "Reconciliation boundary note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2860,
+        -360
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f92db165-9580-4304-8828-67bc10ac5dfc",
+      "name": "Run Sample Resume",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1440,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agenthail-outbound-resume",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "e1153cb5-d370-46fb-90ee-1fce4104dc83",
+      "name": "Resume After Approval",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1440,
+        220
+      ],
+      "webhookId": "99ebf09f-0e7e-4658-8de1-4a1b8896a722"
+    },
+    {
+      "parameters": {
+        "jsCode": "const resumeEnvelope = {\n  proposal_id: 'PASTE_RESUME_ENVELOPE_HERE'\n};\nif (resumeEnvelope.proposal_id === 'PASTE_RESUME_ENVELOPE_HERE') {\n  throw new Error('Paste the complete resume_envelope returned by workflow 1 into this node, or POST it to the Resume After Approval webhook.');\n}\nreturn [{ json: { resume_envelope: resumeEnvelope, provider_mode: 'success', allow_controlled_retry: false } }];"
+      },
+      "id": "a5b375e7-d7b7-43ba-a2f7-b03e491b5d0e",
+      "name": "Paste Resume Envelope Here",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1220,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parseHttpUrl = (raw, label) => {\n  if (typeof raw !== 'string' || /\\s/.test(raw)) throw new Error(label + ' must be an absolute HTTP(S) URL.');\n  const match = /^(https?):\\/\\/([^/?#]+)(?:[/?#]|$)/i.exec(raw);\n  if (!match || match[2].includes('@')) throw new Error(label + ' must be an absolute HTTP(S) URL without embedded credentials.');\n  const authority = match[2];\n  let hostname;\n  if (authority.startsWith('[')) {\n    const ipv6 = /^\\[([^\\]]+)\\](?::(\\d+))?$/.exec(authority);\n    if (!ipv6) throw new Error(label + ' has an invalid IPv6 authority.');\n    hostname = ipv6[1].toLowerCase();\n    if (ipv6[2] && Number(ipv6[2]) > 65535) throw new Error(label + ' has an invalid port.');\n  } else {\n    const parts = authority.split(':');\n    if (parts.length > 2 || !parts[0]) throw new Error(label + ' has an invalid authority.');\n    hostname = parts[0].toLowerCase();\n    if (parts[1] && (!/^\\d+$/.test(parts[1]) || Number(parts[1]) > 65535)) throw new Error(label + ' has an invalid port.');\n  }\n  return { protocol: match[1].toLowerCase() + ':', hostname };\n};\nconst source = $json.body ?? $json;\nconst durable = source.resume_envelope ?? source;\nconst localHosts = ['localhost', '127.0.0.1', '::1', 'host.docker.internal'];\nconst configuredApiUrl = parseHttpUrl($env.AGENTHAIL_BASE_URL, 'AGENTHAIL_BASE_URL');\nconst configuredProviderUrl = parseHttpUrl($env.MOCK_PROVIDER_BASE_URL, 'MOCK_PROVIDER_BASE_URL');\nconst isLocalApi = localHosts.includes(configuredApiUrl.hostname);\nif (!isLocalApi && $env.ALLOW_LIVE_AGENTHAIL !== 'true') {\n  throw new Error('Safety stop: a non-local AgentHail URL requires ALLOW_LIVE_AGENTHAIL=true.');\n}\nif (!isLocalApi && configuredApiUrl.protocol !== 'https:') {\n  throw new Error('Safety stop: a non-local AgentHail URL must use HTTPS.');\n}\nif (!localHosts.includes(configuredProviderUrl.hostname)) {\n  throw new Error('Safety stop: MOCK_PROVIDER_BASE_URL must remain local.');\n}\nconst required = ['proposal_id', 'proposal_version', 'payload_hash', 'expiration_time', 'agent_run_id', 'resume_reference', 'requester_token', 'status_url', 'receipt_url', 'frozen_action', 'execution_mutation_key', 'attempt_number'];\nfor (const field of required) {\n  if (durable[field] === undefined || durable[field] === null || durable[field] === '') {\n    throw new Error(`Durable resume input is missing ${field}.`);\n  }\n}\nlet configuredBase = $env.AGENTHAIL_BASE_URL;\nwhile (configuredBase.endsWith('/')) configuredBase = configuredBase.slice(0, -1);\nconst expectedStatusUrl = `${configuredBase}/api/v1/proposals/${encodeURIComponent(durable.proposal_id)}`;\nconst expectedReceiptUrl = `${expectedStatusUrl}/receipt`;\nif (durable.status_url !== expectedStatusUrl || durable.receipt_url !== expectedReceiptUrl) {\n  throw new Error('Fail closed: stored AgentHail URLs do not match the configured AgentHail origin and proposal ID.');\n}\nconst modes = ['success', 'hard_failure', 'timeout_before_send', 'timeout_after_send', 'unknown_outcome'];\nconst providerMode = source.provider_mode ?? 'success';\nconst controlledRetryMode = source.controlled_retry_mode ?? 'success';\nif (!modes.includes(providerMode)) throw new Error(`Unsupported provider_mode ${providerMode}.`);\nif (!modes.includes(controlledRetryMode)) throw new Error(`Unsupported controlled_retry_mode ${controlledRetryMode}.`);\nreturn [{ json: {\n  durable,\n  provider_mode: providerMode,\n  controlled_retry_mode: controlledRetryMode,\n  allow_controlled_retry: source.allow_controlled_retry === true,\n  action_override: source.action_override\n} }];"
+      },
+      "id": "0b5cc22a-5cb8-49a1-b198-dd1f57c08cd1",
+      "name": "Normalize Resume Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -980,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/proposals/' + encodeURIComponent($json.durable.proposal_id) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AgentHail-Request-Token",
+              "value": "={{ $json.durable.requester_token }}"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "e987b434-3f01-4ad4-bb28-c532ae670f1a",
+      "name": "Load Current Proposal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -740,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "946deef9-da91-4991-8d88-c89ba22ca032",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "approved",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "935a842a-2f51-48c4-a7c8-f04b4a3e24d7",
+      "name": "Decision Approved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -500,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "be331ab0-b478-4bad-8cf8-aac037f4f53c",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "proposed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a01bfb2-98c5-4928-8900-4ed1a890d24b",
+      "name": "Decision Pending",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  status: 'waiting_for_human_decision',\n  authorized: false,\n  execution_attempted: false,\n  execution_confirmed: false,\n  proposal_id: $json.proposal_id\n} }];"
+      },
+      "id": "0193ac66-e7a6-4db0-a797-f198592be79f",
+      "name": "Return Pending",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -20,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4ad1076b-0f73-4162-a7ed-21fc8d9f1ce2",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "rejected",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4f8b738c-9ffb-4692-bf00-ecf6f709fbb0",
+      "name": "Decision Rejected",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -20,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  status: 'rejected',\n  authorized: false,\n  execution_attempted: false,\n  execution_confirmed: false,\n  proposal_id: $json.proposal_id\n} }];"
+      },
+      "id": "f98612c8-7c38-445f-9438-3bb6e18a10c2",
+      "name": "Return Rejected",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "throw new Error(`Fail closed: proposal state ${$json.state ?? 'missing'} is not approved, proposed, or rejected.`);"
+      },
+      "id": "64634c3b-af44-497f-8921-23532486ec27",
+      "name": "Stop - Unknown Proposal State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/proposals/' + encodeURIComponent($json.proposal_id) + '/receipt' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AgentHail-Request-Token",
+              "value": "={{ $('Normalize Resume Input').first().json.durable.requester_token }}"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "b0934c7a-3408-4ef7-a311-a925033f39ae",
+      "name": "Load Approval Receipt",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -260,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const receiptBody = $input.first().json;\nconst receipt = receiptBody.authorization_receipt;\nconst status = $('Load Current Proposal').first().json;\nconst resume = $('Normalize Resume Input').first().json;\nconst durable = resume.durable;\nconst canonical = (value) => {\n  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;\n  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;\n  return JSON.stringify(value);\n};\nif (!receipt || typeof receipt !== 'object') throw new Error('Fail closed: malformed authorization receipt envelope.');\nif (status.state !== 'approved' || receipt.decision !== 'approved') throw new Error('Fail closed: proposal status and receipt must both be approved.');\nconst checks = {\n  proposal_id: receipt.proposal_id === durable.proposal_id && status.proposal_id === durable.proposal_id,\n  payload_hash: receipt.proposal_payload_hash === durable.payload_hash && status.payload_hash === durable.payload_hash,\n  proposal_version: receipt.proposal_version === durable.proposal_version && status.proposal_version === durable.proposal_version,\n  resume_reference: receipt.resume_reference === durable.resume_reference && status.resume_reference === durable.resume_reference,\n  expiration_binding: status.proposal?.expires_at === durable.expiration_time,\n  not_expired: Date.parse(status.proposal?.expires_at) > Date.now(),\n  action_binding: canonical(status.proposal?.arguments) === canonical(durable.frozen_action),\n  execution_mutation_binding: status.proposal?.arguments?.execution_idempotency_key === durable.execution_mutation_key,\n  caller_override_unchanged: resume.action_override === undefined || canonical(resume.action_override) === canonical(status.proposal?.arguments)\n};\nconst failed = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);\nif (failed.length) throw new Error(`Fail closed: approved payload validation failed: ${failed.join(', ')}.`);\nconst action = status.proposal.arguments;\nconst fields = ['provider', 'action_type', 'recipient', 'subject', 'message_body', 'prospect_id', 'campaign_id', 'agent_run_id', 'step_id', 'idempotency_key', 'execution_idempotency_key'];\nfor (const field of fields) if (typeof action[field] !== 'string' || !action[field]) throw new Error(`Fail closed: approved action is missing ${field}.`);\nif (action.provider !== 'mock-outbound-provider' || !action.recipient.toLowerCase().endsWith('.invalid')) throw new Error('Safety stop: only the local mock provider and .invalid recipients are permitted.');\nconst digest = (value) => {\n  const seeds = [2166136261, 2246822507, 3266489909, 668265263];\n  for (let index = 0; index < value.length; index += 1) {\n    const code = value.charCodeAt(index);\n    for (let seed = 0; seed < seeds.length; seed += 1) seeds[seed] = Math.imul(seeds[seed] ^ code, 16777619 + seed * 2);\n  }\n  return seeds.map((seed) => (seed >>> 0).toString(16).padStart(8, '0')).join('');\n};\nconst key = (suffix) => `event-${digest(`${durable.execution_mutation_key}:${suffix}`)}-${suffix}`;\nconst eventOccurredAt = receipt.decided_at ?? durable.staged_events?.[0]?.occurred_at;\nif (!eventOccurredAt || Number.isNaN(Date.parse(eventOccurredAt))) throw new Error('Fail closed: no stable event timestamp is available for idempotent replay.');\nconst auditEvents = [...(durable.staged_events ?? []), {\n  event_type: 'approval_received', occurred_at: eventOccurredAt, agent_run_id: action.agent_run_id,\n  step_id: action.step_id, attempt_number: durable.attempt_number, idempotency_key: action.idempotency_key\n}];\nreturn [{ json: {\n  durable,\n  authorized_action: action,\n  authorization_receipt: receipt,\n  event_occurred_at: eventOccurredAt,\n  provider_mode: resume.provider_mode,\n  controlled_retry_mode: resume.controlled_retry_mode,\n  allow_controlled_retry: resume.allow_controlled_retry,\n  audit_events: auditEvents,\n  event_mutation_keys: {\n    execution_started: key('execution-started'),\n    provider_succeeded: key('provider-succeeded'),\n    provider_failed: key('provider-failed'),\n    outcome_unknown: key('outcome-unknown'),\n    reconciled: key('reconciled'),\n    retry_succeeded: key('retry-succeeded'),\n    investigation: key('investigation')\n  }\n} }];"
+      },
+      "id": "1f6ab4ae-244c-48f3-a85a-143826bb8b27",
+      "name": "Validate Approved Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $input.first().json;\nconst retryCount = Number(state.reconciliation_response?.controlled_retry_count ?? 0);\nconst retryWasAttempted = retryCount > 0 || state.controlled_retry_response !== undefined;\nreturn [{ json: {\n  ...state,\n  automatic_retry_performed: retryWasAttempted,\n  investigation_attempt_number: retryWasAttempted ? 2 : state.durable.attempt_number,\n  investigation_receipt: retryWasAttempted\n    ? (state.controlled_retry_response ?? state.reconciliation_response?.terminal_response ?? state.reconciliation_response)\n    : state.reconciliation_response,\n  investigation_reason: retryWasAttempted ? 'controlled_retry_not_confirmed' : (\n    state.reconciliation_status === 'binding_failed'\n      ? 'provider_reconciliation_binding_failed'\n      : 'provider_status_still_unknown'\n  )\n} }];"
+      },
+      "id": "46b3b444-53bd-4eb3-b22c-f649a26f0b7a",
+      "name": "Prepare Investigation Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5760,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/proposals/' + encodeURIComponent($json.durable.proposal_id) + '/executions' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.authorized_action.execution_idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ proposal_payload_hash: $json.durable.payload_hash, attempt_number: $json.durable.attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "bb68dcb5-602d-4233-8501-7b0e888a7b96",
+      "name": "Create Execution Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const created = $input.first().json;\nconst approved = $('Validate Approved Payload').first().json;\nif (typeof created.execution_id !== 'string' || !created.execution_id) {\n  throw new Error('AgentHail execution creation response did not include execution_id. See the documented API limitation in the README.');\n}\nreturn [{ json: { ...approved, execution_id: created.execution_id, execution_replayed: created.replayed === true } }];"
+      },
+      "id": "97853263-e08b-4247-b0e8-cd2f555cdbf8",
+      "name": "Normalize Execution Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_mutation_keys.execution_started }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_started', occurred_at: $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: $json.durable.attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: 'provider_request_started', local_phases: ['outbound_prepared', 'proposal_created', 'approval_received', 'execution_started', 'provider_request_started'], agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key } }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "fa92255c-4964-428a-aed9-02a9b014390c",
+      "name": "Record Execution Started",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Normalize Execution Record').first().json;\nreturn [{ json: {\n  ...state,\n  audit_events: [...state.audit_events, {\n    event_type: 'execution_started', occurred_at: new Date().toISOString(), agent_run_id: state.authorized_action.agent_run_id,\n    step_id: state.authorized_action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: state.authorized_action.idempotency_key\n  }, {\n    event_type: 'provider_request_started', occurred_at: new Date().toISOString(), agent_run_id: state.authorized_action.agent_run_id,\n    step_id: state.authorized_action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: state.authorized_action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "a85fdc56-0648-46c3-9ed4-ea6b54f16cec",
+      "name": "Restore Execution Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MOCK_PROVIDER_BASE_URL.replace(/\\/$/, '') + '/send' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.authorized_action.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.authorized_action, mode: $json.provider_mode, controlled_retry: false }) }}"
+      },
+      "id": "be1e9f13-0e94-4a02-8183-48c41cd9dd9f",
+      "name": "Send Through Mock Provider",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        40
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst context = $('Restore Execution Context').first().json;\nconst expectedKey = context.authorized_action.idempotency_key;\nconst statusCode = Number(raw.statusCode);\nconst makeError = (outcome, code, message) => ({\n  outcome,\n  confirmed: false,\n  idempotency_key: expectedKey,\n  error: { code, message }\n});\nlet outcome;\nlet response;\nif (!Number.isInteger(statusCode) || !raw.body || typeof raw.body !== 'object' || Array.isArray(raw.body)) {\n  outcome = 'unknown';\n  response = makeError('unknown', 'provider_transport_error', 'Provider request ended without a usable HTTP response.');\n} else {\n  const body = { ...raw.body };\n  delete body.replayed;\n  const responseKey = body.idempotency_key ?? body.error?.details?.idempotency_key;\n  if (responseKey !== expectedKey) {\n    outcome = 'failed';\n    response = makeError('failed', 'provider_response_binding_failed', 'Provider response did not bind to the approved idempotency key.');\n  } else if (\n    statusCode >= 200 && statusCode < 300 &&\n    body.outcome === 'confirmed' && body.confirmed === true &&\n    typeof body.provider_message_id === 'string' && body.provider_message_id &&\n    typeof body.sent_at === 'string' && !Number.isNaN(Date.parse(body.sent_at))\n  ) {\n    outcome = 'confirmed';\n    response = {\n      outcome: 'confirmed', confirmed: true, provider_message_id: body.provider_message_id,\n      sent_at: body.sent_at, idempotency_key: expectedKey,\n      provider_attempt_number: 1, controlled_retry: false\n    };\n  } else if (statusCode === 422 && body.outcome === 'failed' && body.confirmed === false) {\n    outcome = 'failed';\n    response = makeError('failed', String(body.error?.code ?? 'provider_rejected'), String(body.error?.message ?? 'Provider rejected the request.'));\n  } else if (statusCode === 504 && body.outcome === 'unknown' && body.confirmed === false) {\n    outcome = 'unknown';\n    response = makeError('unknown', String(body.error?.code ?? 'provider_outcome_unknown'), String(body.error?.message ?? 'Provider outcome is unknown.'));\n    response.provider_attempt_number = 1;\n    response.controlled_retry = false;\n  } else if (statusCode >= 400 && statusCode < 500) {\n    outcome = 'failed';\n    response = makeError('failed', String(body.error?.code ?? 'provider_request_rejected'), String(body.error?.message ?? 'Provider rejected the request before confirmation.'));\n  } else {\n    outcome = 'unknown';\n    response = makeError('unknown', 'provider_protocol_error', 'Provider returned a response that does not satisfy the expected contract.');\n  }\n}\nreturn [{ json: {\n  ...context,\n  provider_outcome: outcome,\n  provider_response: response,\n  provider_http_status: Number.isInteger(statusCode) ? statusCode : null\n} }];"
+      },
+      "id": "99401ceb-ac08-4c9d-bdfb-b3b26eb7ac05",
+      "name": "Classify Provider Attempt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d4c7b9a7-49e0-493b-9479-ae52e1b5e0d9",
+              "leftValue": "={{ $json.provider_outcome }}",
+              "rightValue": "confirmed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bc9fd4fd-71e4-47f4-b5d1-3ec3e1731212",
+      "name": "Provider Confirmed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d7ee69d8-e28a-46b7-8648-1fa63842bf05",
+              "leftValue": "={{ $json.provider_outcome }}",
+              "rightValue": "failed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f989c0e-54d8-44a4-8492-a46718e00151",
+      "name": "Provider Failed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_mutation_keys.provider_succeeded }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_reconciled', occurred_at: $json.provider_response.sent_at ?? $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: $json.durable.attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: 'provider_request_succeeded', observed_outcome: 'succeeded', agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key }, raw_receipt: $json.provider_response }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "eb50ebdd-2a34-4bba-9c7f-e5290732beb4",
+      "name": "Record Provider Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Classify Provider Attempt').first().json;\nconst action = state.authorized_action;\nreturn [{ json: {\n  status: 'completed', authorized: true, execution_attempted: true, execution_confirmed: true,\n  proposal_id: state.durable.proposal_id, execution_id: state.execution_id,\n  provider_message_id: state.provider_response.provider_message_id, sent_at: state.provider_response.sent_at,\n  idempotency_key: action.idempotency_key,\n  audit_events: [...state.audit_events, {\n    event_type: 'provider_request_succeeded', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: action.idempotency_key\n  }, {\n    event_type: 'execution_completed', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "c95a48a0-25b4-4566-8c70-a4e60e14b1bc",
+      "name": "Record Final Result - Completed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_mutation_keys.provider_failed }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_reconciled', occurred_at: $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: $json.durable.attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: 'provider_request_failed', observed_outcome: 'failed', agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key }, raw_receipt: $json.provider_response, error_code: $json.provider_response.error?.code, error_message: $json.provider_response.error?.message }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "6ee3aa01-4df5-4526-946e-e49903a8c014",
+      "name": "Record Provider Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Classify Provider Attempt').first().json;\nconst action = state.authorized_action;\nreturn [{ json: {\n  status: 'failed', authorized: true, execution_attempted: true, execution_confirmed: false,\n  proposal_id: state.durable.proposal_id, execution_id: state.execution_id, error: state.provider_response.error,\n  idempotency_key: action.idempotency_key,\n  audit_events: [...state.audit_events, {\n    event_type: 'provider_request_failed', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: action.idempotency_key\n  }, {\n    event_type: 'execution_completed', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "a0f93e7a-da09-41d8-983d-bc1d766297bd",
+      "name": "Record Final Result - Failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_mutation_keys.outcome_unknown }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_unknown', occurred_at: $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: $json.durable.attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: 'execution_outcome_unknown', result: 'ambiguous', agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key }, raw_receipt: $json.provider_response, error_code: $json.provider_response.error?.code ?? 'PROVIDER_OUTCOME_UNKNOWN', error_message: $json.provider_response.error?.message ?? 'Provider result is unclear.' }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "7086180f-c759-4dd7-8953-72945c0ccd9a",
+      "name": "Record Unknown Outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Classify Provider Attempt').first().json;\nconst action = state.authorized_action;\nreturn [{ json: {\n  ...state,\n  audit_events: [...state.audit_events, {\n    event_type: 'execution_outcome_unknown', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.durable.attempt_number, idempotency_key: action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "c5e81161-2a17-4220-995c-a4b32cb9f823",
+      "name": "Restore Unknown Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.MOCK_PROVIDER_BASE_URL.replace(/\\/$/, '') + '/status/' + encodeURIComponent($json.authorized_action.idempotency_key) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "ddc2e69b-97ec-48a5-a803-f94dc4bb8a7f",
+      "name": "Reconcile Unknown Outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst context = $('Restore Unknown Context').first().json;\nconst action = context.authorized_action;\nconst expectedKey = action.idempotency_key;\nconst canonical = (value) => {\n  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;\n  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;\n  return JSON.stringify(value);\n};\nconst statusCode = Number(raw.statusCode);\nconst source = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : null;\nconst allowed = ['confirmed_sent', 'confirmed_not_sent', 'failed', 'unknown'];\nconst providerStatus = source && allowed.includes(source.provider_status) ? source.provider_status : null;\nconst retryCount = Number(source?.controlled_retry_count ?? 0);\nconst definitive = providerStatus && providerStatus !== 'unknown';\nconst terminal = source?.terminal_response;\nconst terminalIsBound = retryCount === 0 || (\n  terminal && typeof terminal === 'object' &&\n  terminal.idempotency_key === expectedKey &&\n  terminal.provider_attempt_number === 2 &&\n  terminal.controlled_retry === true\n);\nconst bound =\n  statusCode === 200 &&\n  source?.idempotency_key === expectedKey &&\n  providerStatus !== null &&\n  Number.isInteger(retryCount) && retryCount >= 0 && retryCount <= 1 &&\n  (!definitive || source.canonical_action === canonical(action)) &&\n  terminalIsBound &&\n  (providerStatus !== 'confirmed_sent' || (\n    typeof source.provider_message_id === 'string' && source.provider_message_id &&\n    typeof source.sent_at === 'string' && !Number.isNaN(Date.parse(source.sent_at))\n  ));\nlet normalized;\nlet reconciliationStatus;\nlet successReceipt;\nlet successAttemptNumber = context.durable.attempt_number;\nlet successPhase = 'provider_status_reconciled';\nlet successEventKey = context.event_mutation_keys.reconciled;\nif (!bound) {\n  reconciliationStatus = 'binding_failed';\n  normalized = {\n    idempotency_key: expectedKey,\n    provider_status: 'binding_failed',\n    error: { code: 'provider_reconciliation_binding_failed', message: 'Provider reconciliation response failed HTTP, idempotency, or action binding validation.' }\n  };\n} else {\n  normalized = {\n    idempotency_key: expectedKey,\n    provider_status: providerStatus,\n    controlled_retry_count: retryCount\n  };\n  if (source.provider_message_id !== undefined) normalized.provider_message_id = source.provider_message_id;\n  if (source.sent_at !== undefined) normalized.sent_at = source.sent_at;\n  if (source.error !== undefined) normalized.error = {\n    code: String(source.error?.code ?? 'provider_error'),\n    message: String(source.error?.message ?? 'Provider returned an error.')\n  };\n  if (source.canonical_action !== undefined) normalized.canonical_action = source.canonical_action;\n  if (terminal !== undefined) {\n    normalized.terminal_response = {\n      outcome: terminal.outcome,\n      confirmed: terminal.confirmed === true,\n      idempotency_key: expectedKey,\n      ...(terminal.provider_message_id ? { provider_message_id: terminal.provider_message_id } : {}),\n      ...(terminal.sent_at ? { sent_at: terminal.sent_at } : {}),\n      ...(terminal.error ? { error: { code: String(terminal.error.code ?? 'provider_error'), message: String(terminal.error.message ?? 'Provider returned an error.') } } : {}),\n      provider_attempt_number: 2,\n      controlled_retry: true\n    };\n  }\n  reconciliationStatus = providerStatus === 'confirmed_not_sent' && retryCount > 0\n    ? 'controlled_retry_exhausted'\n    : providerStatus;\n  if (providerStatus === 'confirmed_sent') {\n    if (retryCount > 0) {\n      successAttemptNumber = 2;\n      successPhase = 'controlled_retry_succeeded';\n      successEventKey = context.event_mutation_keys.retry_succeeded;\n      successReceipt = normalized.terminal_response?.outcome === 'confirmed'\n        ? normalized.terminal_response\n        : {\n            outcome: 'confirmed', confirmed: true, provider_message_id: source.provider_message_id,\n            sent_at: source.sent_at, idempotency_key: expectedKey,\n            provider_attempt_number: 2, controlled_retry: true\n          };\n    } else {\n      successReceipt = normalized;\n    }\n  }\n}\nconst retryAudit = bound && retryCount > 0 ? [{\n  event_type: 'provider_request_started', occurred_at: context.event_occurred_at,\n  agent_run_id: action.agent_run_id, step_id: action.step_id,\n  attempt_number: 2, idempotency_key: expectedKey\n}] : [];\nreturn [{ json: {\n  ...context,\n  reconciliation_status: reconciliationStatus,\n  reconciliation_response: normalized,\n  reconciled_success_response: successReceipt,\n  reconciled_attempt_number: successAttemptNumber,\n  reconciled_phase: successPhase,\n  reconciled_event_key: successEventKey,\n  audit_events: [...context.audit_events, ...retryAudit, {\n    event_type: 'provider_status_reconciled', occurred_at: context.event_occurred_at,\n    agent_run_id: action.agent_run_id, step_id: action.step_id,\n    attempt_number: successAttemptNumber, idempotency_key: expectedKey\n  }]\n} }];"
+      },
+      "id": "20685ee2-6fbd-4d33-bcaf-832b1f65f85d",
+      "name": "Classify Reconciliation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ce150253-60da-4e6e-a589-58ff9d67db17",
+              "leftValue": "={{ $json.reconciliation_status }}",
+              "rightValue": "confirmed_sent",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9619f254-0db2-462d-b04f-c1a59724fc44",
+      "name": "Reconciled as Sent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3600,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3633033e-0d14-4184-a437-a3f83046b0bc",
+              "leftValue": "={{ $json.reconciliation_status }}",
+              "rightValue": "confirmed_not_sent",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4b0f8137-3993-49d7-b9c8-58e1a22a678b",
+      "name": "Confirmed Not Sent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3840,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.reconciled_event_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_reconciled', occurred_at: $json.reconciled_success_response.sent_at ?? $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: $json.reconciled_attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: $json.reconciled_phase, observed_outcome: 'succeeded', agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key }, raw_receipt: $json.reconciled_success_response }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "3fa3ca7d-03da-4f36-87ff-d724b81ba0f4",
+      "name": "Record Reconciled Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3840,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Classify Reconciliation').first().json;\nconst action = state.authorized_action;\nconst controlledRetryPerformed = state.reconciled_attempt_number === 2;\nreturn [{ json: {\n  status: 'completed', authorized: true, execution_attempted: true, execution_confirmed: true,\n  reconciled: true, controlled_retry_performed: controlledRetryPerformed,\n  proposal_id: state.durable.proposal_id, execution_id: state.execution_id,\n  provider_message_id: state.reconciled_success_response.provider_message_id,\n  sent_at: state.reconciled_success_response.sent_at,\n  idempotency_key: action.idempotency_key,\n  audit_events: [...state.audit_events, {\n    event_type: 'execution_completed', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.reconciled_attempt_number, idempotency_key: action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "cf708cab-ff32-46d5-9c4a-938c4685e03e",
+      "name": "Record Final Result - Reconciled",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4080,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "746def60-cb9f-476a-9bec-c0e347ac1660",
+              "leftValue": "={{ $json.allow_controlled_retry }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1e5847e-1bcb-49b8-b331-3e12e4ab5721",
+      "name": "Controlled Retry Authorized",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $input.first().json;\nreturn [{ json: {\n  status: 'controlled_retry_available', authorized: true, execution_attempted: true, execution_confirmed: false,\n  retry_allowed: true, automatic_retry_performed: false, proposal_id: state.durable.proposal_id,\n  execution_id: state.execution_id, idempotency_key: state.authorized_action.idempotency_key,\n  audit_events: state.audit_events\n} }];"
+      },
+      "id": "45523d43-522f-4bca-8c97-99966da274ef",
+      "name": "Return Controlled Retry Available",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MOCK_PROVIDER_BASE_URL.replace(/\\/$/, '') + '/send' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.authorized_action.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.authorized_action, mode: $json.controlled_retry_mode, controlled_retry: true }) }}"
+      },
+      "id": "8d4404e6-311e-4ba3-a114-930785ed39e3",
+      "name": "Send Controlled Retry",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4320,
+        360
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst context = $('Classify Reconciliation').first().json;\nconst action = context.authorized_action;\nconst expectedKey = action.idempotency_key;\nconst statusCode = Number(raw.statusCode);\nconst makeError = (outcome, code, message) => ({\n  outcome, confirmed: false, idempotency_key: expectedKey,\n  error: { code, message }, provider_attempt_number: 2, controlled_retry: true\n});\nlet outcome = 'not_confirmed';\nlet response;\nif (!Number.isInteger(statusCode) || !raw.body || typeof raw.body !== 'object' || Array.isArray(raw.body)) {\n  response = makeError('unknown', 'provider_transport_error', 'Controlled retry ended without a usable HTTP response.');\n} else {\n  const body = { ...raw.body };\n  delete body.replayed;\n  const responseKey = body.idempotency_key ?? body.error?.details?.idempotency_key;\n  if (responseKey !== expectedKey) {\n    response = makeError('failed', 'provider_response_binding_failed', 'Controlled retry response did not bind to the approved idempotency key.');\n  } else if (\n    statusCode >= 200 && statusCode < 300 &&\n    body.outcome === 'confirmed' && body.confirmed === true &&\n    body.provider_attempt_number === 2 && body.controlled_retry === true &&\n    typeof body.provider_message_id === 'string' && body.provider_message_id &&\n    typeof body.sent_at === 'string' && !Number.isNaN(Date.parse(body.sent_at))\n  ) {\n    outcome = 'confirmed';\n    response = {\n      outcome: 'confirmed', confirmed: true, provider_message_id: body.provider_message_id,\n      sent_at: body.sent_at, idempotency_key: expectedKey,\n      provider_attempt_number: 2, controlled_retry: true\n    };\n  } else if (statusCode === 504 && body.outcome === 'unknown' && body.confirmed === false) {\n    response = makeError('unknown', String(body.error?.code ?? 'provider_outcome_unknown'), String(body.error?.message ?? 'Controlled retry outcome is unknown.'));\n  } else if (statusCode === 422 && body.outcome === 'failed' && body.confirmed === false) {\n    response = makeError('failed', String(body.error?.code ?? 'provider_rejected'), String(body.error?.message ?? 'Provider rejected the controlled retry.'));\n  } else if (statusCode >= 400 && statusCode < 500) {\n    response = makeError('failed', String(body.error?.code ?? 'controlled_retry_rejected'), String(body.error?.message ?? 'Provider rejected the controlled retry.'));\n  } else {\n    response = makeError('unknown', 'provider_protocol_error', 'Controlled retry returned a response that does not satisfy the expected contract.');\n  }\n}\nreturn [{ json: {\n  ...context,\n  controlled_retry_outcome: outcome,\n  controlled_retry_response: response,\n  controlled_retry_http_status: Number.isInteger(statusCode) ? statusCode : null,\n  audit_events: [...context.audit_events, {\n    event_type: 'provider_request_started', occurred_at: context.event_occurred_at,\n    agent_run_id: action.agent_run_id, step_id: action.step_id,\n    attempt_number: 2, idempotency_key: expectedKey\n  }]\n} }];"
+      },
+      "id": "c016fa4d-4e27-45c5-9443-8d41e4c10e72",
+      "name": "Classify Controlled Retry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4560,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "20e2695e-4eea-4bee-9b08-1178a117a419",
+              "leftValue": "={{ $json.controlled_retry_outcome }}",
+              "rightValue": "confirmed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "eb23a6f9-1a03-4f85-a92d-d796ca5b1ec3",
+      "name": "Controlled Retry Confirmed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4800,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_mutation_keys.retry_succeeded }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_reconciled', occurred_at: $json.controlled_retry_response.sent_at ?? $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: 2, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: 'controlled_retry_succeeded', observed_outcome: 'succeeded', agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key }, raw_receipt: $json.controlled_retry_response }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "ba58d652-b3f9-4f40-82d2-62d6851299a0",
+      "name": "Record Controlled Retry Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6000,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Prepare Controlled Retry Success').first().json;\nconst action = state.authorized_action;\nreturn [{ json: {\n  status: 'completed', authorized: true, execution_attempted: true, execution_confirmed: true,\n  controlled_retry_performed: true, proposal_id: state.durable.proposal_id, execution_id: state.execution_id,\n  provider_message_id: state.controlled_retry_response.provider_message_id, sent_at: state.controlled_retry_response.sent_at,\n  idempotency_key: action.idempotency_key,\n  audit_events: [...state.audit_events, {\n    event_type: 'provider_request_succeeded', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: 2, idempotency_key: action.idempotency_key\n  }, {\n    event_type: 'execution_completed', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: 2, idempotency_key: action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "7fa587af-e6ae-4202-9702-07b867eaf0a1",
+      "name": "Record Final Result - Controlled Retry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6240,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENTHAIL_BASE_URL.replace(/\\/$/, '') + '/api/v1/executions/' + encodeURIComponent($json.execution_id) + '/events' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.AGENTHAIL_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_mutation_keys.investigation }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ event_type: 'execution_unknown', occurred_at: $json.event_occurred_at, reported_by: 'n8n-agenthail-local-example', attempt_number: $json.investigation_attempt_number, provider: $json.authorized_action.provider, provider_operation_id: $json.authorized_action.idempotency_key, evidence: { phase: 'execution_requires_investigation', observed_outcome: 'unknown', agent_run_id: $json.authorized_action.agent_run_id, step_id: $json.authorized_action.step_id, idempotency_key: $json.authorized_action.idempotency_key }, raw_receipt: $json.investigation_receipt, error_code: 'PROVIDER_OUTCOME_UNKNOWN', error_message: 'Provider reconciliation remains inconclusive.' }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "02c96458-d6a5-4136-b283-68b86bce6d30",
+      "name": "Record Requires Investigation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6000,
+        560
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Prepare Investigation Result').first().json;\nconst action = state.authorized_action;\nreturn [{ json: {\n  status: 'requires_investigation', authorized: true, execution_attempted: true, execution_confirmed: false,\n  automatic_retry_performed: state.automatic_retry_performed,\n  proposal_id: state.durable.proposal_id, execution_id: state.execution_id,\n  idempotency_key: action.idempotency_key, reason: state.investigation_reason,\n  audit_events: [...state.audit_events, {\n    event_type: 'execution_requires_investigation', occurred_at: new Date().toISOString(), agent_run_id: action.agent_run_id,\n    step_id: action.step_id, attempt_number: state.investigation_attempt_number, idempotency_key: action.idempotency_key\n  }]\n} }];"
+      },
+      "id": "b90fd744-c274-4a5f-a42d-a04bec0b07d5",
+      "name": "Record Final Result - Investigation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.MOCK_PROVIDER_BASE_URL.replace(/\\/$/, '') + '/status/' + encodeURIComponent($json.authorized_action.idempotency_key) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
+      },
+      "id": "f48b36d9-1b6c-4b73-a548-d38eec8860bf",
+      "name": "Reconcile Controlled Retry Outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5040,
+        440
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst context = $('Classify Controlled Retry').first().json;\nconst action = context.authorized_action;\nconst expectedKey = action.idempotency_key;\nconst canonical = (value) => {\n  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;\n  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;\n  return JSON.stringify(value);\n};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : null;\nconst retryCount = Number(body?.controlled_retry_count);\nconst terminal = body?.terminal_response;\nconst bound =\n  Number(raw.statusCode) === 200 &&\n  body?.idempotency_key === expectedKey &&\n  body?.canonical_action === canonical(action) &&\n  retryCount === 1 &&\n  terminal && typeof terminal === 'object' &&\n  terminal.idempotency_key === expectedKey &&\n  terminal.provider_attempt_number === 2 &&\n  terminal.controlled_retry === true;\nlet outcome = 'not_confirmed';\nlet response;\nif (!bound) {\n  response = {\n    outcome: 'unknown', confirmed: false, idempotency_key: expectedKey,\n    error: { code: 'provider_reconciliation_binding_failed', message: 'Controlled retry reconciliation failed HTTP, idempotency, or action binding validation.' },\n    provider_attempt_number: 2, controlled_retry: true\n  };\n} else if (\n  body.provider_status === 'confirmed_sent' &&\n  typeof body.provider_message_id === 'string' && body.provider_message_id &&\n  typeof body.sent_at === 'string' && !Number.isNaN(Date.parse(body.sent_at))\n) {\n  outcome = 'confirmed';\n  response = terminal.outcome === 'confirmed'\n    ? {\n        outcome: 'confirmed', confirmed: true, provider_message_id: terminal.provider_message_id,\n        sent_at: terminal.sent_at, idempotency_key: expectedKey,\n        provider_attempt_number: 2, controlled_retry: true\n      }\n    : {\n        outcome: 'confirmed', confirmed: true, provider_message_id: body.provider_message_id,\n        sent_at: body.sent_at, idempotency_key: expectedKey,\n        provider_attempt_number: 2, controlled_retry: true\n      };\n} else {\n  response = {\n    outcome: terminal.outcome,\n    confirmed: false,\n    idempotency_key: expectedKey,\n    ...(terminal.error ? { error: { code: String(terminal.error.code ?? 'provider_error'), message: String(terminal.error.message ?? 'Provider returned an error.') } } : {}),\n    provider_attempt_number: 2,\n    controlled_retry: true\n  };\n}\nreturn [{ json: {\n  ...context,\n  controlled_retry_outcome: outcome,\n  controlled_retry_response: response,\n  controlled_retry_reconciliation: {\n    idempotency_key: expectedKey,\n    provider_status: bound ? body.provider_status : 'binding_failed',\n    controlled_retry_count: bound ? retryCount : null\n  }\n} }];"
+      },
+      "id": "e3ca843c-cdee-4dbf-8a55-0a8fa2eed9e0",
+      "name": "Classify Controlled Retry Reconciliation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5280,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ac53ca04-bcec-44e7-b57a-329045f35a36",
+              "leftValue": "={{ $json.controlled_retry_outcome }}",
+              "rightValue": "confirmed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "db8e5253-2f50-41ae-b653-73f7003d1f89",
+      "name": "Controlled Retry Reconciled as Sent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $input.first().json;\nif (state.controlled_retry_outcome !== 'confirmed' || state.controlled_retry_response?.confirmed !== true) {\n  throw new Error('Fail closed: controlled retry success requires a bound confirmed provider result.');\n}\nreturn [{ json: state }];"
+      },
+      "id": "bd7e2be1-1918-448e-bd11-c8bb13f2caf8",
+      "name": "Prepare Controlled Retry Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5760,
+        280
+      ]
+    }
+  ],
+  "connections": {
+    "Run Sample Resume": {
+      "main": [
+        [
+          {
+            "node": "Paste Resume Envelope Here",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resume After Approval": {
+      "main": [
+        [
+          {
+            "node": "Normalize Resume Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paste Resume Envelope Here": {
+      "main": [
+        [
+          {
+            "node": "Normalize Resume Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Resume Input": {
+      "main": [
+        [
+          {
+            "node": "Load Current Proposal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Current Proposal": {
+      "main": [
+        [
+          {
+            "node": "Decision Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision Approved": {
+      "main": [
+        [
+          {
+            "node": "Load Approval Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decision Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision Pending": {
+      "main": [
+        [
+          {
+            "node": "Return Pending",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decision Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision Rejected": {
+      "main": [
+        [
+          {
+            "node": "Return Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Unknown Proposal State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Approval Receipt": {
+      "main": [
+        [
+          {
+            "node": "Validate Approved Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Approved Payload": {
+      "main": [
+        [
+          {
+            "node": "Create Execution Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Execution Record": {
+      "main": [
+        [
+          {
+            "node": "Normalize Execution Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Execution Record": {
+      "main": [
+        [
+          {
+            "node": "Record Execution Started",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Execution Started": {
+      "main": [
+        [
+          {
+            "node": "Restore Execution Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Execution Context": {
+      "main": [
+        [
+          {
+            "node": "Send Through Mock Provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Through Mock Provider": {
+      "main": [
+        [
+          {
+            "node": "Classify Provider Attempt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Provider Attempt": {
+      "main": [
+        [
+          {
+            "node": "Provider Confirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Provider Confirmed": {
+      "main": [
+        [
+          {
+            "node": "Record Provider Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Provider Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Provider Success": {
+      "main": [
+        [
+          {
+            "node": "Record Final Result - Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Provider Failed": {
+      "main": [
+        [
+          {
+            "node": "Record Provider Failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Unknown Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Provider Failure": {
+      "main": [
+        [
+          {
+            "node": "Record Final Result - Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Unknown Outcome": {
+      "main": [
+        [
+          {
+            "node": "Restore Unknown Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Unknown Context": {
+      "main": [
+        [
+          {
+            "node": "Reconcile Unknown Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconcile Unknown Outcome": {
+      "main": [
+        [
+          {
+            "node": "Classify Reconciliation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Reconciliation": {
+      "main": [
+        [
+          {
+            "node": "Reconciled as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconciled as Sent": {
+      "main": [
+        [
+          {
+            "node": "Record Reconciled Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirmed Not Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Reconciled Success": {
+      "main": [
+        [
+          {
+            "node": "Record Final Result - Reconciled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmed Not Sent": {
+      "main": [
+        [
+          {
+            "node": "Controlled Retry Authorized",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Investigation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Controlled Retry Authorized": {
+      "main": [
+        [
+          {
+            "node": "Send Controlled Retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Controlled Retry Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Controlled Retry": {
+      "main": [
+        [
+          {
+            "node": "Classify Controlled Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Controlled Retry": {
+      "main": [
+        [
+          {
+            "node": "Controlled Retry Confirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Controlled Retry Confirmed": {
+      "main": [
+        [
+          {
+            "node": "Prepare Controlled Retry Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reconcile Controlled Retry Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Controlled Retry Success": {
+      "main": [
+        [
+          {
+            "node": "Record Final Result - Controlled Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Investigation Result": {
+      "main": [
+        [
+          {
+            "node": "Record Requires Investigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Requires Investigation": {
+      "main": [
+        [
+          {
+            "node": "Record Final Result - Investigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconcile Controlled Retry Outcome": {
+      "main": [
+        [
+          {
+            "node": "Classify Controlled Retry Reconciliation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Controlled Retry Reconciliation": {
+      "main": [
+        [
+          {
+            "node": "Controlled Retry Reconciled as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Controlled Retry Reconciled as Sent": {
+      "main": [
+        [
+          {
+            "node": "Prepare Controlled Retry Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Investigation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Controlled Retry Success": {
+      "main": [
+        [
+          {
+            "node": "Record Controlled Retry Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "7a3be0cc-5c41-45cb-8045-0283163f211a",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -1,0 +1,19 @@
+{
+  "name": "agenthail-n8n-approval-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-only AgentHail and n8n approval examples.",
+  "scripts": {
+    "mock": "node examples/multi-agent-outbound/mock/server.mjs",
+    "demo": "node examples/multi-agent-outbound/scripts/run-local-demo.mjs",
+    "lint": "node examples/multi-agent-outbound/scripts/validate-repository.mjs",
+    "validate:workflows": "node examples/multi-agent-outbound/scripts/validate-workflows.mjs",
+    "test": "node --test examples/multi-agent-outbound/test/*.test.mjs",
+    "test:stress": "node --test examples/multi-agent-outbound/test/stress.test.mjs",
+    "verify": "npm run lint && npm run validate:workflows && npm test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -44,7 +44,14 @@
         "contentType": "raw",
         "rawContentType": "application/json",
         "body": "={{ JSON.stringify($json.proposal) }}",
-        "options": {}
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
       },
       "id": "865a7be8-7b69-40c3-8af0-32a234773bd6",
       "name": "Submit proposal with retry-safe key",
@@ -89,9 +96,23 @@
     {
       "parameters": {
         "url": "={{ $json.status_url }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {}
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AgentHail-Request-Token",
+              "value": "={{ $json.requester_token }}"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
       },
       "id": "4eb452a7-80f0-4ffd-977f-35249bd2bb43",
       "name": "Get current proposal",
@@ -299,9 +320,23 @@
     {
       "parameters": {
         "url": "={{ $json.receipt_url || $json.durable_resume.receipt_url }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {}
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AgentHail-Request-Token",
+              "value": "={{ $json.durable_resume.requester_token }}"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "sendCredentialsOnCrossOriginRedirect": false
+        }
       },
       "id": "a16ab6fa-af2e-46a3-ad7b-8c7d70a33a22",
       "name": "Get authorization receipt",
